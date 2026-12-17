@@ -360,6 +360,13 @@
   .print-caption h2 { font-family: var(--serif); font-size: 13pt; font-weight: 400; font-style: italic; line-height: 1.25; color: var(--ink); margin-bottom: 5pt; }
   .print-notes { font-size: 10.5pt; line-height: 1.55; color: var(--ink); white-space: pre-line; orphans: 3; widows: 3; }
 
+  /* ── BOLD / ITALIC IN DESCRIPTIONS AND NOTES ── */
+  strong.fmt { font-weight: 700; } /* explicit: 'bolder' than the site's 300 is only 400 */
+  .fmt-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 0.6rem; }
+  .fmt-btns { display: flex; gap: 0.3rem; }
+  .fmt-btns button { width: 30px; height: 26px; background: var(--white); border: 1px solid var(--light); border-radius: 2px; color: var(--ink); font-family: var(--sans); font-size: 0.8rem; cursor: pointer; }
+  .fmt-btns button:hover { border-color: var(--ink); }
+
   /* ── ORDER WORKS MODAL ── */
   .order-row { display: grid; grid-template-columns: 24px 56px 1fr 32px 32px; gap: 0.6rem; align-items: center; padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--panel); cursor: grab; }
   .order-row:hover { background: var(--panel); }
@@ -532,7 +539,7 @@
         <div class="detail-field admin-only admin-field"><label>Collection</label><p id="detailCollection">—</p></div>
         <div class="detail-field"><label>Tags</label><p id="detailTags">—</p></div>
         <div class="detail-field admin-only admin-field"><label>Visibility</label><p id="detailVisibility">—</p></div>
-        <div class="detail-field admin-only admin-field"><label>Private Notes</label><p id="detailNotes" style="color:var(--mid);font-style:italic;">—</p></div>
+        <div class="detail-field admin-only admin-field"><label>Private Notes</label><p id="detailNotes" style="color:var(--mid);">—</p></div>
       </div>
       <div class="page-actions" style="margin-top:auto;padding-top:1rem;justify-content:flex-start;">
         <button class="btn admin-only" id="editWorkBtn">Edit</button>
@@ -574,8 +581,8 @@
         <div id="wExhibitionsList" style="background:var(--white);border:1px solid var(--light);max-height:120px;overflow-y:auto;padding:0.4rem 0;border-radius:2px;"></div>
       </div>
       <div class="form-group form-full"><label>Tags <span style="font-weight:300;text-transform:none;letter-spacing:0;">(comma separated)</span></label><input type="text" id="wTags" placeholder="e.g. abstraction, texture, large-scale"></div>
-      <div class="form-group form-full"><label>Description <span style="font-weight:300;text-transform:none;letter-spacing:0;">— public facing</span></label><textarea id="wDesc" placeholder="A short description of this work, visible to everyone…" style="min-height:80px;"></textarea></div>
-      <div class="form-group form-full"><label>Private Notes</label><textarea id="wNotes" placeholder="Provenance, exhibition history, sale details…"></textarea></div>
+      <div class="form-group form-full"><div class="fmt-head"><label for="wDesc">Description <span style="font-weight:300;text-transform:none;letter-spacing:0;">— public facing</span></label><div class="fmt-btns" data-for="wDesc"><button type="button" data-fmt="b" title="Bold (Ctrl or ⌘ + B)" aria-label="Bold" style="font-weight:700;">B</button><button type="button" data-fmt="i" title="Italic (Ctrl or ⌘ + I)" aria-label="Italic" style="font-style:italic;">I</button></div></div><textarea id="wDesc" placeholder="A short description of this work, visible to everyone…" style="min-height:80px;"></textarea></div>
+      <div class="form-group form-full"><div class="fmt-head"><label for="wNotes">Private Notes</label><div class="fmt-btns" data-for="wNotes"><button type="button" data-fmt="b" title="Bold (Ctrl or ⌘ + B)" aria-label="Bold" style="font-weight:700;">B</button><button type="button" data-fmt="i" title="Italic (Ctrl or ⌘ + I)" aria-label="Italic" style="font-style:italic;">I</button></div></div><textarea id="wNotes" placeholder="Provenance, exhibition history, sale details…"></textarea></div>
       <div class="form-group form-full">
         <label>Image</label>
         <label class="upload-zone">
@@ -1104,7 +1111,7 @@ function allImagesFor(w) {
   if (w.image_url) return [w.image_url];
   return [];
 }
-// The key image for print/export: the ★ primary image, or the first still if a
+// The key image for the collection print and Word export: the ★ primary image, or the first still if a
 // video is starred. Returns null when a work has no still image at all.
 function keyImageFor(w) {
   return allImagesFor(w).find(url => !isVideoUrl(url)) || null;
@@ -1339,11 +1346,7 @@ async function exportZip(type, id, quality) {
   const workFiles = groupWorks.map((w, i) => {
     const num = String(i + 1).padStart(2, '0');
     const titleSlug = w.title.replace(/[^a-z0-9]/gi, '-').toLowerCase().replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 20);
-    // Collections export only the key image; exhibitions still export every image
-    const keyImage = keyImageFor(w);
-    const images = type === 'collection'
-      ? (keyImage ? [keyImage] : [])
-      : allImagesFor(w).filter(url => !isVideoUrl(url));
+    const images = allImagesFor(w).filter(url => !isVideoUrl(url));
     const filenames = images.map((url, j) => {
       const suffix = images.length > 1 ? `-${j + 1}` : '';
       return `${filePrefix}${num}-${titleSlug}${suffix}.jpg`;
@@ -1909,7 +1912,7 @@ function openDetail(id) {
   carouselIndex = 0;
   renderCarousel();
   document.getElementById('detailTitle').textContent = w.title;
-  document.getElementById('detailDesc').textContent = w.description || '';
+  document.getElementById('detailDesc').innerHTML = formattedHtml(w.description || '');
   document.getElementById('detailDesc').style.display = w.description ? 'block' : 'none';
   document.getElementById('detailYear').textContent = isAdmin() && w.work_date
     ? new Date(w.work_date).toLocaleDateString('en-IE', {day:'numeric', month:'long', year:'numeric'})
@@ -1920,7 +1923,7 @@ function openDetail(id) {
   document.getElementById('detailCollection').textContent = colNames.length ? colNames.join(', ') : '—';
   document.getElementById('detailTags').textContent = (w.tags||[]).length ? w.tags.join(', ') : '—';
   document.getElementById('detailVisibility').textContent = w.visibility || 'published';
-  document.getElementById('detailNotes').textContent = w.notes || '—';
+  document.getElementById('detailNotes').innerHTML = formattedHtml(w.notes || '—');
   document.getElementById('detailOverlay').classList.add('open');
 }
 
@@ -1960,6 +1963,96 @@ document.getElementById('deleteWorkBtn').addEventListener('click', async()=>{
     if (returnToExhibitionId) { const exId = returnToExhibitionId; returnToExhibitionId = null; openExhibitionDetail(exId); }
     toast('Work deleted');
   } catch(e){ toast('Delete failed: '+e.message,true); }
+});
+
+// ══════════════════════════════════════════════════════════════
+//  BOLD AND ITALIC — descriptions and private notes
+//  Stored as plain text with *italic*, **bold** or ***both***. Only these are
+//  recognised, not the rest of Markdown. Stars with spaces inside them, next to
+//  digits (60*80*20), or without a partner are left exactly as typed.
+// ══════════════════════════════════════════════════════════════
+
+// Splits one line into [{ text, b, i }]. (No regex lookbehind: older Safari
+// can't parse it and the whole script would fail.)
+function parseFormatting(line, b = false, i = false) {
+  const re = /(^|[^\d*])(?:\*\*\*([^*]+)\*\*\*|\*\*((?:\*[^*]+\*|[^*])+)\*\*|\*((?:\*\*[^*]+\*\*|[^*])+)\*)(?![\d*])/g;
+  const out = [];
+  let last = 0, m;
+  while ((m = re.exec(line))) {
+    const inner = m[2] || m[3] || m[4];
+    const start = m.index + m[1].length;
+    if (inner !== inner.trim()) { re.lastIndex = start + 1; continue; }
+    if (start > last) out.push({ text: line.slice(last, start), b, i });
+    out.push(...parseFormatting(inner, b || !m[4], i || !m[3]));
+    last = re.lastIndex;
+  }
+  if (last < line.length) out.push({ text: line.slice(last), b, i });
+  return out;
+}
+
+// Formatted text as safe HTML (everything is escaped before tags are added)
+function formattedHtml(text) {
+  return String(text).split('\n').map(line => parseFormatting(line).map(t => {
+    let h = escapeHtml(t.text);
+    if (t.i) h = `<em>${h}</em>`;
+    if (t.b) h = `<strong class="fmt">${h}</strong>`;
+    return h;
+  }).join('')).join('\n');
+}
+
+// Turns bold or italic on/off for the selected text by changing the number of
+// stars around it: 1 = italic, 2 = bold, 3 = both
+function toggleFormatting(ta, kind) {
+  const val = ta.value;
+  let start = ta.selectionStart, end = ta.selectionEnd;
+  // Leave spaces at the edges of the selection outside the stars
+  while (start < end && /\s/.test(val[start])) start++;
+  while (end > start && /\s/.test(val[end - 1])) end--;
+  // Take in any stars just outside the selection
+  let n = 0;
+  while (n < 3 && val[start - 1 - n] === '*' && val[end + n] === '*') n++;
+  start -= n; end += n;
+  const bit = kind === 'b' ? 2 : 1;
+  const starsOf = l => { let k = 0; while (k < 3 && l.length > 2 * k + 1 && l[k] === '*' && l[l.length - 1 - k] === '*') k++; return k; };
+  const lines = val.slice(start, end).split('\n');
+  const empty = start === end || n * 2 === end - start;
+  const on = empty ? !(n & bit) : !(starsOf((lines.find(l => l.trim()) || '').trim()) & bit);
+  let replacement, stars = 0;
+  if (empty) {
+    stars = on ? n | bit : n & ~bit;
+    replacement = '*'.repeat(stars * 2);
+  } else {
+    replacement = lines.map(l => {
+      const t = l.trim();
+      if (!t) return l;
+      const had = starsOf(t);
+      stars = on ? had | bit : had & ~bit;
+      return l.replace(t, () => '*'.repeat(stars) + t.slice(had, t.length - had) + '*'.repeat(stars));
+    }).join('\n');
+  }
+  ta.focus();
+  ta.setSelectionRange(start, end);
+  // execCommand keeps the browser's own undo working; setRangeText is the fallback
+  const done = replacement ? document.execCommand('insertText', false, replacement) : document.execCommand('delete');
+  if (!done) ta.setRangeText(replacement, start, end, 'end');
+  // Reselect the words (not the stars) so the buttons can be combined
+  const pad = lines.length === 1 ? stars : 0;
+  ta.setSelectionRange(start + pad, start + replacement.length - pad);
+}
+
+document.querySelectorAll('.fmt-btns').forEach(group => {
+  const ta = document.getElementById(group.dataset.for);
+  group.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('mousedown', e => e.preventDefault()); // keep the selection
+    btn.addEventListener('click', () => toggleFormatting(ta, btn.dataset.fmt));
+  });
+  ta.addEventListener('keydown', e => {
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (key === 'b' || key === 'i')) {
+      e.preventDefault();
+      toggleFormatting(ta, key);
+    }
+  });
 });
 
 // ══════════════════════════════════════════════════════════════
@@ -3271,7 +3364,7 @@ function buildCollectionSheet(c, cWorks, withImages = true) {
       ${img ? `<img class="print-page-img" ${withImages ? `src="${cloudinaryLargePrintUrl(img)}"` : ''} alt="">` : ''}
       <div class="print-text">
         <div class="print-caption"><h2>${escapeHtml(w.title)}</h2>${details}</div>
-        <div class="print-notes">${escapeHtml(notes)}</div>
+        <div class="print-notes">${formattedHtml(notes)}</div>
       </div>
     </section>`;
   }).join('');
@@ -3311,11 +3404,14 @@ function xmlText(s) {
 }
 
 // Plain text to Word paragraphs: a blank line starts a new paragraph, a single
-// line break stays a line break
-function wordParagraphs(text, style) {
+// line break stays a line break. With formatted = true, *italic* and **bold**
+// become real Word formatting.
+function wordParagraphs(text, style, formatted = false) {
+  const runs = line => formatted ? parseFormatting(line) : [{ text: line }];
   const blocks = String(text || '').replace(/\r\n?/g, '\n').trim().split(/\n\s*\n/);
   return blocks.map(b => `<w:p><w:pPr><w:pStyle w:val="${style}"/></w:pPr>${
-    b.split('\n').filter(l => l.trim()).map((l, i) => `<w:r>${i ? '<w:br/>' : ''}<w:t xml:space="preserve">${xmlText(l)}</w:t></w:r>`).join('')
+    b.split('\n').filter(l => l.trim()).map((l, i) => (i ? '<w:r><w:br/></w:r>' : '') + runs(l).map(t =>
+      `<w:r>${t.b || t.i ? `<w:rPr>${t.b ? '<w:b/><w:bCs/>' : ''}${t.i ? '<w:i/><w:iCs/>' : ''}</w:rPr>` : ''}<w:t xml:space="preserve">${xmlText(t.text)}</w:t></w:r>`).join('')).join('')
   }</w:p>`).join('');
 }
 
@@ -3383,7 +3479,7 @@ async function exportCollectionWord(id) {
 
       const details = [w.year, w.medium, displayDimensions(w)].filter(Boolean).map(d => wordParagraphs(d, 'WorkDetails')).join('');
       const cell = (width, rightMargin, content) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:tcMar><w:left w:w="0" w:type="dxa"/><w:right w:w="${rightMargin}" w:type="dxa"/></w:tcMar></w:tcPr>${content}</w:tc>`;
-      body += `<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3175"/><w:gridCol w:w="6463"/></w:tblGrid><w:tr>${cell(3175, 454, wordParagraphs(w.title, 'WorkTitle') + details)}${cell(6463, 0, wordParagraphs(w.notes, 'WorkNotes'))}</w:tr></w:tbl>`;
+      body += `<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3175"/><w:gridCol w:w="6463"/></w:tblGrid><w:tr>${cell(3175, 454, wordParagraphs(w.title, 'WorkTitle') + details)}${cell(6463, 0, wordParagraphs(w.notes, 'WorkNotes', true))}</w:tr></w:tbl>`;
     }
     // Word needs a paragraph after the last table; 1pt so it can't add a page
     body += '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr></w:p>';
