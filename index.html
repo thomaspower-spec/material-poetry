@@ -1188,6 +1188,7 @@ function renderWorksGrid() {
       colActions.innerHTML = `
         <button class="btn" onclick="openOrderModal('${col.id}')">⇅ Order</button>
         <button class="btn" onclick="printContactSheetForCollection('${col.id}')">⎙ Print</button>
+        <button class="btn" id="wordExportBtn" onclick="exportCollectionWord('${col.id}')">⬇ Word</button>
         <button class="btn" onclick="showExportChooser('worksExportChooser','worksExportTrigger',(q)=>exportZip('collection','${col.id}',q))" id="worksExportTrigger">⬇ Export Zip</button>
         <button class="btn" onclick="openCollectionModal('${col.id}')">Edit</button>
       `;
@@ -3251,6 +3252,13 @@ function printContactSheetForCollection(id) {
   const cWorks = orderedCollectionWorks(c);
   if (!cWorks.length) { toast('No works to print', true); return; }
   toast('Preparing print…');
+  const sheet = buildCollectionSheet(c, cWorks);
+  waitForImagesThenPrint(sheet);
+}
+
+// Fills the hidden print sheet with one page per work and sizes the images.
+// Shared by Print and by the Word export, so both use the same proportions.
+function buildCollectionSheet(c, cWorks, withImages = true) {
   const pages = cWorks.map((w, i) => {
     const img = keyImageFor(w);
     const details = [w.year, w.medium, displayDimensions(w)].filter(Boolean).map(escapeHtml).join('<br>');
@@ -3260,7 +3268,7 @@ function printContactSheetForCollection(id) {
         <div class="print-running"><span>Cerlin Karunaratne — ${escapeHtml(c.name)}</span><span>${i + 1} / ${cWorks.length}</span></div>
         ${i === 0 && c.description ? `<p class="print-intro">${escapeHtml(c.description)}</p>` : ''}
       </div>
-      ${img ? `<img class="print-page-img" src="${cloudinaryLargePrintUrl(img)}" alt="">` : ''}
+      ${img ? `<img class="print-page-img" ${withImages ? `src="${cloudinaryLargePrintUrl(img)}"` : ''} alt="">` : ''}
       <div class="print-text">
         <div class="print-caption"><h2>${escapeHtml(w.title)}</h2>${details}</div>
         <div class="print-notes">${escapeHtml(notes)}</div>
@@ -3271,7 +3279,7 @@ function printContactSheetForCollection(id) {
   sheet.innerHTML = pages;
   sheet.style.display = 'block';
   layoutCollectionPrint(sheet);
-  waitForImagesThenPrint(sheet);
+  return sheet;
 }
 
 // Gives each image the height left over once its page's text is measured, so a
@@ -3287,6 +3295,130 @@ function layoutCollectionPrint(sheet) {
     const textCm = page.querySelector('.print-text').offsetHeight / PX_PER_CM;
     img.style.maxHeight = Math.max(10, PAGE_CM - topCm - textCm).toFixed(2) + 'cm';
   });
+}
+
+// ══════════════════════════════════════════════════════════════
+//  WORD EXPORT — an editable .docx version of the collection print
+//  A .docx is a zip of XML files, so it is built here with JSZip (already
+//  loaded for Export Zip) rather than adding another library. Text uses named
+//  Word styles (Work Title, Work Details, Work Notes, Collection Intro), so
+//  changing a style in Word changes it on every page.
+// ══════════════════════════════════════════════════════════════
+
+// Escapes text for XML and drops control characters, which Word refuses to open
+function xmlText(s) {
+  return escapeHtml(String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')).replace(/"/g, '&quot;');
+}
+
+// Plain text to Word paragraphs: a blank line starts a new paragraph, a single
+// line break stays a line break
+function wordParagraphs(text, style) {
+  const blocks = String(text || '').replace(/\r\n?/g, '\n').trim().split(/\n\s*\n/);
+  return blocks.map(b => `<w:p><w:pPr><w:pStyle w:val="${style}"/></w:pPr>${
+    b.split('\n').filter(l => l.trim()).map((l, i) => `<w:r>${i ? '<w:br/>' : ''}<w:t xml:space="preserve">${xmlText(l)}</w:t></w:r>`).join('')
+  }</w:p>`).join('');
+}
+
+// Fetches a work's key image as a JPEG (Word can't show WebP) with its size
+async function fetchWordImage(url) {
+  const resp = await fetch(cloudinaryLargePrintUrl(url).replace('f_auto', 'f_jpg'));
+  if (!resp.ok) throw new Error('fetch failed');
+  const blob = await resp.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const size = await new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve({ w: im.naturalWidth, h: im.naturalHeight });
+      im.onerror = () => reject(new Error('unreadable image'));
+      im.src = objectUrl;
+    });
+    return { blob, ext: blob.type === 'image/png' ? 'png' : 'jpg', ...size };
+  } finally { URL.revokeObjectURL(objectUrl); }
+}
+
+async function exportCollectionWord(id) {
+  const c = getCollection(id);
+  if (!c) return;
+  const cWorks = orderedCollectionWorks(c);
+  if (!cWorks.length) { toast('No works to export', true); return; }
+  const btn = document.getElementById('wordExportBtn');
+  if (btn) btn.disabled = true;
+  try {
+    toast('Preparing Word document…');
+    // Measure with the print layout to get the same image heights as the PDF
+    const sheet = buildCollectionSheet(c, cWorks, false);
+    const maxHeights = [...sheet.querySelectorAll('.print-page')].map(p => parseFloat(p.querySelector('.print-page-img')?.style.maxHeight) || 0);
+    sheet.style.display = 'none';
+    sheet.innerHTML = '';
+
+    const zip = new JSZip();
+    const add = (path, data) => zip.file(path, data, { createFolders: false }); // Word can refuse folder entries
+    const EMU_PER_CM = 360000, PX_PER_CM = 96 / 2.54, TEXT_WIDTH_CM = 17;
+    const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+    const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+    const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    let body = '', imageRels = '', missing = 0;
+
+    for (let i = 0; i < cWorks.length; i++) {
+      const w = cWorks[i];
+      const newPage = i ? '<w:pageBreakBefore/>' : '';
+      if (!i && c.description) body += wordParagraphs(c.description, 'CollectionIntro');
+
+      const key = keyImageFor(w);
+      let drawing = '';
+      if (key) {
+        toast(`Adding images… ${i + 1} / ${cWorks.length}`);
+        try {
+          const im = await fetchWordImage(key);
+          const wCm = im.w / PX_PER_CM, hCm = im.h / PX_PER_CM;
+          const scale = Math.min(1, TEXT_WIDTH_CM / wCm, maxHeights[i] / hCm);
+          const cx = Math.round(wCm * scale * EMU_PER_CM), cy = Math.round(hCm * scale * EMU_PER_CM);
+          const n = i + 1, name = `image${n}.${im.ext}`;
+          add(`word/media/${name}`, im.blob);
+          imageRels += `<Relationship Id="rIdImg${n}" Type="${REL}/image" Target="media/${name}"/>`;
+          drawing = `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Image ${n}" descr="${xmlText(w.title)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg${n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+        } catch(e) { missing++; console.warn('Could not add image for', w.title, e); }
+      }
+      body += `<w:p><w:pPr><w:pStyle w:val="WorkImage"/>${newPage}</w:pPr>${drawing}</w:p>`;
+
+      const details = [w.year, w.medium, displayDimensions(w)].filter(Boolean).map(d => wordParagraphs(d, 'WorkDetails')).join('');
+      const cell = (width, rightMargin, content) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:tcMar><w:left w:w="0" w:type="dxa"/><w:right w:w="${rightMargin}" w:type="dxa"/></w:tcMar></w:tcPr>${content}</w:tc>`;
+      body += `<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3175"/><w:gridCol w:w="6463"/></w:tblGrid><w:tr>${cell(3175, 454, wordParagraphs(w.title, 'WorkTitle') + details)}${cell(6463, 0, wordParagraphs(w.notes, 'WorkNotes'))}</w:tr></w:tbl>`;
+    }
+    // Word needs a paragraph after the last table; 1pt so it can't add a page
+    body += '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr></w:p>';
+
+    const style = (id, name, pPr, rPr, extra = '') => `<w:style w:type="paragraph" w:customStyle="1" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/>${extra}<w:qFormat/><w:pPr>${pPr}</w:pPr><w:rPr>${rPr}</w:rPr></w:style>`;
+    const field = f => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${f} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+
+    add('[Content_Types].xml', `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/></Types>`);
+    add('_rels/.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`);
+    add('word/_rels/document.xml.rels', `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="rIdSettings" Type="${REL}/settings" Target="settings.xml"/><Relationship Id="rIdHeader" Type="${REL}/header" Target="header1.xml"/>${imageRels}</Relationships>`);
+    add('word/settings.xml', `${XML}<w:settings ${NS}><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`);
+    add('word/header1.xml', `${XML}<w:hdr ${NS}><w:p><w:pPr><w:pStyle w:val="RunningHeader"/></w:pPr><w:r><w:t xml:space="preserve">Cerlin Karunaratne — ${xmlText(c.name)}</w:t></w:r><w:r><w:tab/></w:r>${field('PAGE')}<w:r><w:t xml:space="preserve"> / </w:t></w:r>${field('NUMPAGES')}</w:p></w:hdr>`);
+    add('word/styles.xml', `${XML}<w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:eastAsia="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="en-IE"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>`
+      + style('RunningHeader', 'Running Header', '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="5" w:color="D9D9D9"/></w:pBdr><w:tabs><w:tab w:val="right" w:pos="9638"/></w:tabs>', '<w:color w:val="666666"/><w:spacing w:val="6"/><w:sz w:val="16"/><w:szCs w:val="16"/>')
+      + style('CollectionIntro', 'Collection Intro', '<w:spacing w:after="397" w:line="312" w:lineRule="auto"/>', '<w:color w:val="666666"/>')
+      + style('WorkImage', 'Work Image', '<w:keepNext/><w:spacing w:after="397"/>', '<w:sz w:val="2"/><w:szCs w:val="2"/>')
+      + style('WorkTitle', 'Work Title', '<w:spacing w:after="100" w:line="260" w:lineRule="auto"/><w:outlineLvl w:val="0"/>', '<w:i/><w:iCs/><w:sz w:val="26"/><w:szCs w:val="26"/>', '<w:next w:val="WorkDetails"/>')
+      + style('WorkDetails', 'Work Details', '<w:spacing w:line="334" w:lineRule="auto"/>', '<w:color w:val="666666"/><w:sz w:val="19"/><w:szCs w:val="19"/>')
+      + style('WorkNotes', 'Work Notes', '<w:spacing w:after="240" w:line="323" w:lineRule="auto"/>', '')
+      + '</w:styles>');
+    add('word/document.xml', `${XML}<w:document ${NS}><w:body>${body}<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1247" w:right="1134" w:bottom="680" w:left="1134" w:header="567" w:footer="340" w:gutter="0"/></w:sectPr></w:body></w:document>`);
+
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    const slug = c.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase().replace(/^-|-$/g, '');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `CK_${slug}.docx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    if (missing) toast(`Word document downloaded, but ${missing} image${missing !== 1 ? 's' : ''} could not be added`, true);
+    else toast('Word document downloaded');
+  } catch(e) {
+    console.error(e);
+    toast('Word export failed: ' + e.message, true);
+  } finally { if (btn) btn.disabled = false; }
 }
 
 // ══════════════════════════════════════════════════════════════
