@@ -344,6 +344,32 @@
   .print-work-title { font-family: var(--serif); font-size: 13pt; font-style: italic; font-weight: 400; margin-bottom: 6pt; }
   .print-work-meta { font-size: 9pt; color: var(--mid); line-height: 1.7; }
 
+  /* Collection print — one work per A4 page. The image gets whatever height
+     the text leaves free (set in layoutCollectionPrint). Tables rather than
+     flex/grid because Safari breaks pages reliably with them. */
+  .print-page { width: 17cm; margin: 0 auto; }
+  .print-page + .print-page { page-break-before: always; break-before: page; }
+  .print-running { display: table; width: 100%; padding-bottom: 5pt; margin-bottom: 0.7cm; border-bottom: 0.5pt solid var(--light); font-size: 8pt; letter-spacing: 0.04em; color: var(--mid); }
+  .print-running span { display: table-cell; }
+  .print-running span:last-child { text-align: right; white-space: nowrap; }
+  .print-intro { font-size: 10.5pt; line-height: 1.5; color: var(--mid); margin: 0 0 0.7cm; white-space: pre-line; }
+  .print-page-img { display: block; max-width: 100%; width: auto; height: auto; }
+  .print-text { display: table; width: 100%; table-layout: fixed; padding-top: 0.7cm; }
+  .print-caption, .print-notes { display: table-cell; vertical-align: top; }
+  .print-caption { width: 5.6cm; padding-right: 0.8cm; font-size: 9.5pt; line-height: 1.6; color: var(--mid); }
+  .print-caption h2 { font-family: var(--serif); font-size: 13pt; font-weight: 400; font-style: italic; line-height: 1.25; color: var(--ink); margin-bottom: 5pt; }
+  .print-notes { font-size: 10.5pt; line-height: 1.55; color: var(--ink); white-space: pre-line; orphans: 3; widows: 3; }
+
+  /* ── ORDER WORKS MODAL ── */
+  .order-row { display: grid; grid-template-columns: 24px 56px 1fr 32px 32px; gap: 0.6rem; align-items: center; padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--panel); cursor: grab; }
+  .order-row:hover { background: var(--panel); }
+  .order-row img { width: 56px; height: 42px; object-fit: cover; }
+  .order-row.drop-before { box-shadow: inset 0 2px 0 var(--ink); }
+  .order-row.drop-after { box-shadow: inset 0 -2px 0 var(--ink); }
+  .order-num { font-size: 0.75rem; color: var(--mid); text-align: right; }
+  .order-move { width: 32px; height: 32px; background: var(--white); border: 1px solid var(--light); border-radius: 2px; color: var(--ink); cursor: pointer; font-size: 0.85rem; }
+  .order-move:disabled { opacity: 0.3; cursor: default; }
+
   /* ── LOUPE MAGNIFIER ── */
   #loupeLens {
     display: none;
@@ -430,7 +456,7 @@
     <!-- WORKS -->
     <div class="view active" id="view-works">
       <div class="page-actions" style="display:flex;justify-content:flex-end;align-items:center;gap:0.7rem;padding:1rem 0 1.5rem;" id="worksActions">
-        <span id="collectionActions" style="display:none;gap:0.7rem;align-items:center;"></span>
+        <span id="collectionActions" style="display:none;gap:0.7rem;align-items:center;flex-wrap:wrap;justify-content:flex-end;"></span>
         <button class="btn primary admin-only" id="addWorkBtn">+ Add Work</button>
       </div>
       <div class="works-grid" id="worksGrid"></div>
@@ -606,6 +632,20 @@
       <button class="btn" id="cancelCollectionBtn">Cancel</button>
       <button class="btn" id="deleteCollectionBtn" style="display:none;color:var(--accent);border-color:var(--accent);">Delete</button>
       <button class="btn accent" id="saveCollectionBtn">Save Collection</button>
+    </div>
+  </div>
+</div>
+
+<!-- ORDER WORKS MODAL — sets the order used by a collection's Print and Export -->
+<div class="modal-overlay" id="orderModal">
+  <div class="modal">
+    <h2>Order Works</h2>
+    <p style="font-size:0.82rem;color:var(--mid);line-height:1.6;margin:-1rem 0 1rem;">Drag works into place, or use the arrows. This is the order they appear in when you print or export this collection.</p>
+    <div id="orderList" style="max-height:52vh;overflow-y:auto;border:1px solid var(--light);background:var(--white);border-radius:2px;"></div>
+    <div class="form-actions">
+      <button class="btn" id="resetOrderBtn" style="margin-right:auto;">Newest first</button>
+      <button class="btn" id="cancelOrderBtn">Cancel</button>
+      <button class="btn accent" id="saveOrderBtn">Save Order</button>
     </div>
   </div>
 </div>
@@ -1064,6 +1104,16 @@ function allImagesFor(w) {
   if (w.image_url) return [w.image_url];
   return [];
 }
+// The key image for print/export: the ★ primary image, or the first still if a
+// video is starred. Returns null when a work has no still image at all.
+function keyImageFor(w) {
+  return allImagesFor(w).find(url => !isVideoUrl(url)) || null;
+}
+// Large version for the one-work-per-page collection print, where an image can
+// fill the page width (about 270dpi at 17cm). c_limit never enlarges the original.
+function cloudinaryLargePrintUrl(url) {
+  return url.replace(/\/upload\/(?!w_|c_)/, '/upload/c_limit,w_1800,h_1800,q_auto:good,f_auto/');
+}
 // Returns a Cloudinary URL resized for print use (small file size).
 // Inserts w_900,q_55,f_auto transformation after /upload/.
 // Falls back to the original URL unchanged if it's not a Cloudinary URL.
@@ -1077,6 +1127,16 @@ function cloudinaryPrintUrl(url) {
 // ══════════════════════════════════════════════════════════════
 
 function getCollection(id) { return collections.find(c=>c.id===id); }
+
+// A collection's works in the order used by Print and Export. Cerlin's saved
+// order (collections.work_order) comes first; works added since it was saved
+// follow in the usual date order. With no saved order, it is all date order.
+function orderedCollectionWorks(c) {
+  const inCollection = visibleWorks().filter(w => (w.collection_ids || []).includes(c.id));
+  const saved = c.work_order || [];
+  const placed = saved.map(id => inCollection.find(w => w.id === id)).filter(Boolean);
+  return [...placed, ...inCollection.filter(w => !saved.includes(w.id))];
+}
 
 // Matches a plain "80 x 60cm" / "110x110cm" style string with nothing extra —
 // used to avoid showing redundant text alongside structured width_cm/height_cm
@@ -1126,6 +1186,7 @@ function renderWorksGrid() {
     // Collection action buttons — admin only
     if (isAdmin() && col) {
       colActions.innerHTML = `
+        <button class="btn" onclick="openOrderModal('${col.id}')">⇅ Order</button>
         <button class="btn" onclick="printContactSheetForCollection('${col.id}')">⎙ Print</button>
         <button class="btn" onclick="showExportChooser('worksExportChooser','worksExportTrigger',(q)=>exportZip('collection','${col.id}',q))" id="worksExportTrigger">⬇ Export Zip</button>
         <button class="btn" onclick="openCollectionModal('${col.id}')">Edit</button>
@@ -1250,7 +1311,7 @@ async function exportZip(type, id, quality) {
   if (type === 'collection') {
     const c = collections.find(x => x.id === id);
     if (!c) return;
-    groupWorks = visibleWorks().filter(w => (w.collection_ids || []).includes(c.id));
+    groupWorks = orderedCollectionWorks(c);
     label = c.name.replace(/[^a-z0-9]/gi, '-').toLowerCase().replace(/-+/g, '-').replace(/^-|-$/g, '');
     mdHeader = `# ${c.name}\n${c.description ? c.description + '\n' : ''}\n${groupWorks.length} work${groupWorks.length !== 1 ? 's' : ''}\n\n---\n\n`;
   } else {
@@ -1277,7 +1338,11 @@ async function exportZip(type, id, quality) {
   const workFiles = groupWorks.map((w, i) => {
     const num = String(i + 1).padStart(2, '0');
     const titleSlug = w.title.replace(/[^a-z0-9]/gi, '-').toLowerCase().replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 20);
-    const images = allImagesFor(w).filter(url => !isVideoUrl(url));
+    // Collections export only the key image; exhibitions still export every image
+    const keyImage = keyImageFor(w);
+    const images = type === 'collection'
+      ? (keyImage ? [keyImage] : [])
+      : allImagesFor(w).filter(url => !isVideoUrl(url));
     const filenames = images.map((url, j) => {
       const suffix = images.length > 1 ? `-${j + 1}` : '';
       return `${filePrefix}${num}-${titleSlug}${suffix}.jpg`;
@@ -1296,6 +1361,8 @@ async function exportZip(type, id, quality) {
       colNames.length ? `Collection: ${colNames.join(', ')}` : '',
       filenames.length ? `File(s):\n${filenames.map(f => `- ${f}`).join('\n')}` : '',
       w.description  ? `\n${w.description}` : '',
+      // Private notes go into collection exports only (the button is admin-only)
+      type === 'collection' && w.notes ? `\nPrivate notes:\n${w.notes}` : '',
     ].filter(Boolean);
     return lines.join('\n');
   });
@@ -2363,6 +2430,116 @@ document.getElementById('saveCollectionBtn').addEventListener('click', async()=>
 });
 
 // ══════════════════════════════════════════════════════════════
+//  ORDER WORKS — per-collection order for Print and Export
+//  Saved as collections.work_order (uuid[]). An empty array means the
+//  default date order, which is what "Newest first" goes back to.
+// ══════════════════════════════════════════════════════════════
+
+let orderCollectionId = null;
+let orderIds = [];
+let orderIsDefault = true;
+let orderDragFrom = null;
+
+function openOrderModal(id) {
+  const c = getCollection(id);
+  if (!c) return;
+  orderCollectionId = id;
+  orderIds = orderedCollectionWorks(c).map(w => w.id);
+  orderIsDefault = !(c.work_order || []).length;
+  renderOrderList();
+  document.getElementById('orderList').scrollTop = 0;
+  document.getElementById('orderModal').classList.add('open');
+}
+
+function moveOrderItem(from, to) {
+  if (from === null || from === to || to < 0 || to >= orderIds.length) return;
+  const [moved] = orderIds.splice(from, 1);
+  orderIds.splice(to, 0, moved);
+  orderIsDefault = false;
+  renderOrderList();
+}
+
+function renderOrderList() {
+  const container = document.getElementById('orderList');
+  const scroll = container.scrollTop;
+  container.innerHTML = '';
+  if (!orderIds.length) {
+    container.innerHTML = `<div style="padding:0.8rem;font-size:0.82rem;color:var(--mid);font-style:italic;">No works in this collection yet.</div>`;
+    return;
+  }
+  orderIds.forEach((wid, i) => {
+    const w = works.find(x => x.id === wid);
+    const row = document.createElement('div');
+    row.className = 'order-row';
+    row.draggable = true;
+    row.innerHTML = `
+      <span class="order-num">${i + 1}</span>
+      <img src="${keyImageFor(w) ? cloudinaryPrintUrl(keyImageFor(w)) : makePlaceholderSrc(w.id, 112, 84)}" alt="" draggable="false">
+      <div>
+        <div style="font-family:var(--serif);font-style:italic;font-size:0.92rem;">${escapeHtml(w.title)}</div>
+        <div style="font-size:0.72rem;color:var(--mid);">${escapeHtml([w.year, w.medium].filter(Boolean).join(' · '))}</div>
+      </div>`;
+    [['↑', 'Move up', i - 1], ['↓', 'Move down', i + 1]].forEach(([glyph, label, to]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'order-move';
+      b.textContent = glyph;
+      b.title = label;
+      b.setAttribute('aria-label', `${label}: ${w.title}`);
+      b.disabled = to < 0 || to >= orderIds.length;
+      b.addEventListener('click', () => moveOrderItem(i, to));
+      row.appendChild(b);
+    });
+    row.addEventListener('dragstart', e => {
+      orderDragFrom = i;
+      row.style.opacity = '0.4';
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(i)); // Firefox needs data set
+    });
+    row.addEventListener('dragend', () => { orderDragFrom = null; row.style.opacity = ''; });
+    row.addEventListener('dragover', e => {
+      e.preventDefault();
+      if (orderDragFrom === null || orderDragFrom === i) return;
+      // Line shows which side of this row the dragged work will land on
+      row.classList.add(orderDragFrom < i ? 'drop-after' : 'drop-before');
+    });
+    row.addEventListener('dragleave', () => row.classList.remove('drop-after', 'drop-before'));
+    row.addEventListener('drop', e => {
+      e.preventDefault();
+      row.classList.remove('drop-after', 'drop-before');
+      const from = orderDragFrom;
+      orderDragFrom = null;
+      moveOrderItem(from, i);
+    });
+    container.appendChild(row);
+  });
+  container.scrollTop = scroll;
+}
+
+document.getElementById('resetOrderBtn').addEventListener('click', () => {
+  const c = getCollection(orderCollectionId);
+  orderIds = orderedCollectionWorks({ ...c, work_order: [] }).map(w => w.id);
+  orderIsDefault = true;
+  renderOrderList();
+});
+document.getElementById('cancelOrderBtn').addEventListener('click', () => document.getElementById('orderModal').classList.remove('open'));
+document.getElementById('saveOrderBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('saveOrderBtn');
+  const data = { work_order: orderIsDefault ? [] : [...orderIds] };
+  btn.innerHTML = '<span class="spinner"></span>Saving…'; btn.disabled = true;
+  try {
+    const updated = await sb.safePatch('collections', orderCollectionId, data);
+    const idx = collections.findIndex(c => c.id === orderCollectionId);
+    collections[idx] = updated[0] || { ...collections[idx], ...data };
+    document.getElementById('orderModal').classList.remove('open');
+    toast('Order saved');
+  } catch(e) {
+    toast(e.message.includes('work_order') ? 'The database needs its work_order column before an order can be saved' : 'Save failed: ' + e.message, true);
+  }
+  finally { btn.textContent = 'Save Order'; btn.disabled = false; }
+});
+
+// ══════════════════════════════════════════════════════════════
 //  WHAT'S LIVE — status board for Works / Collections / Exhibitions
 //  Same searchable-checklist pattern as the Edit Collection modal
 //  (renderAtcList), but grouped by "published" instead of collection
@@ -3066,17 +3243,50 @@ function printContactSheet(id) {
   waitForImagesThenPrint(sheet);
 }
 
+// Collection print: one work per page — key image, then details beside the
+// private notes, in the order set with the Order button.
 function printContactSheetForCollection(id) {
-  const c=collections.find(x=>x.id===id);
-  if(!c) return;
-  const cWorks=visibleWorks().filter(w=>(w.collection_ids||[]).includes(c.id));
-  const worksHtml=cWorks.map((w,i)=>{
-    return `<div class="print-work-item"><div class="print-work-thumb-cell"><img class="print-work-thumb" src="${cloudinaryPrintUrl(thumbFor(w))}" alt="${w.title}"></div><div class="print-work-info"><div class="print-work-title">${i+1}. ${w.title}</div><div class="print-work-meta">${w.year?`<strong>${w.year}</strong>`:''} ${w.medium?`<br>${w.medium}`:''} ${displayDimensions(w)?`<br>${displayDimensions(w)}`:''}</div></div></div>`;
+  const c = getCollection(id);
+  if (!c) return;
+  const cWorks = orderedCollectionWorks(c);
+  if (!cWorks.length) { toast('No works to print', true); return; }
+  toast('Preparing print…');
+  const pages = cWorks.map((w, i) => {
+    const img = keyImageFor(w);
+    const details = [w.year, w.medium, displayDimensions(w)].filter(Boolean).map(escapeHtml).join('<br>');
+    const notes = (w.notes || '').trim();
+    return `<section class="print-page">
+      <div class="print-top">
+        <div class="print-running"><span>Cerlin Karunaratne — ${escapeHtml(c.name)}</span><span>${i + 1} / ${cWorks.length}</span></div>
+        ${i === 0 && c.description ? `<p class="print-intro">${escapeHtml(c.description)}</p>` : ''}
+      </div>
+      ${img ? `<img class="print-page-img" src="${cloudinaryLargePrintUrl(img)}" alt="">` : ''}
+      <div class="print-text">
+        <div class="print-caption"><h2>${escapeHtml(w.title)}</h2>${details}</div>
+        <div class="print-notes">${escapeHtml(notes)}</div>
+      </div>
+    </section>`;
   }).join('');
-  const sheet=document.getElementById('printContactSheet');
-  sheet.innerHTML=`<div class="print-header"><div style="font-size:7.5pt;letter-spacing:0.15em;text-transform:uppercase;color:var(--mid);margin-bottom:6pt;">Cerlin Karunaratne — Collection Contact Sheet</div><h1>${c.name}</h1><div class="print-meta">${[c.description,cWorks.length?cWorks.length+' work'+(cWorks.length!==1?'s':''):''].filter(Boolean).join(' · ')}</div></div><div class="print-works-grid">${worksHtml}</div>`;
-  sheet.style.display='block';
+  const sheet = document.getElementById('printContactSheet');
+  sheet.innerHTML = pages;
+  sheet.style.display = 'block';
+  layoutCollectionPrint(sheet);
   waitForImagesThenPrint(sheet);
+}
+
+// Gives each image the height left over once its page's text is measured, so a
+// paragraph of notes always stays on the same page as the work. Very long notes
+// stop shrinking the image at 10cm and run on to a second page instead.
+function layoutCollectionPrint(sheet) {
+  const PX_PER_CM = 96 / 2.54;
+  const PAGE_CM = 25.6; // A4 less 1cm margins, with slack for Safari's own margins
+  sheet.querySelectorAll('.print-page').forEach(page => {
+    const img = page.querySelector('.print-page-img');
+    if (!img) return;
+    const topCm = (page.querySelector('.print-top').offsetHeight + 0.7 * PX_PER_CM) / PX_PER_CM;
+    const textCm = page.querySelector('.print-text').offsetHeight / PX_PER_CM;
+    img.style.maxHeight = Math.max(10, PAGE_CM - topCm - textCm).toFixed(2) + 'cm';
+  });
 }
 
 // ══════════════════════════════════════════════════════════════
