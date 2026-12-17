@@ -367,6 +367,29 @@
   .fmt-btns button { width: 30px; height: 26px; background: var(--white); border: 1px solid var(--light); border-radius: 2px; color: var(--ink); font-family: var(--sans); font-size: 0.8rem; cursor: pointer; }
   .fmt-btns button:hover { border-color: var(--ink); }
 
+  /* ── DELETE WARNING ── striped bar = permanent, solid bar = can be restored */
+  #dangerDialog { z-index: 1100; align-items: center; padding: 1.5rem; }
+  .danger-box { background: var(--white); width: 100%; max-width: 440px; max-height: 90vh; overflow-y: auto; border: 2px solid #b3261e; border-radius: 3px; box-shadow: 0 12px 48px rgba(0,0,0,0.35); }
+  .danger-bar { height: 12px; background: #b3261e; }
+  .danger-box.permanent .danger-bar { background: repeating-linear-gradient(-45deg, #b3261e 0 14px, #ffffff 14px 28px); border-bottom: 2px solid #b3261e; }
+  .danger-body { display: grid; grid-template-columns: 44px 1fr; gap: 1rem; padding: 1.5rem 1.5rem 0.5rem; }
+  .danger-body svg { width: 44px; height: 44px; display: block; }
+  .danger-body h2 { font-family: var(--sans); font-size: 1.15rem; font-weight: 700; line-height: 1.35; color: #b3261e; margin-bottom: 0.5rem; overflow-wrap: anywhere; }
+  .danger-body p { font-size: 0.9rem; line-height: 1.6; color: var(--ink); }
+  .danger-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.7rem; padding: 1.2rem 1.5rem 1.5rem; }
+  .btn.danger { background: #b3261e; border-color: #b3261e; color: #ffffff; font-weight: 700; }
+  .btn.danger:hover { background: #8c1d18; border-color: #8c1d18; }
+  .danger-actions .btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+  /* ── RECENTLY DELETED ── */
+  .deleted-row { display: grid; grid-template-columns: 56px 1fr auto; gap: 0.8rem; align-items: center; padding: 0.7rem 0.8rem; border-bottom: 1px solid var(--panel); }
+  .deleted-row img { width: 56px; height: 42px; object-fit: cover; }
+  .deleted-actions { display: flex; gap: 0.5rem; }
+  .deleted-actions .btn { padding: 0.45rem 0.8rem; font-size: 0.7rem; }
+  .deleted-actions .forever { border-color: #b3261e; color: #b3261e; }
+  .deleted-actions .forever:hover { background: #b3261e; color: #ffffff; }
+  @media (max-width: 600px) { .deleted-row { grid-template-columns: 56px 1fr; } .deleted-actions { grid-column: 1 / -1; } }
+
   /* ── ORDER WORKS MODAL ── */
   .order-row { display: grid; grid-template-columns: 24px 56px 1fr 32px 32px; gap: 0.6rem; align-items: center; padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--panel); cursor: grab; }
   .order-row:hover { background: var(--panel); }
@@ -464,6 +487,7 @@
     <div class="view active" id="view-works">
       <div class="page-actions" style="display:flex;justify-content:flex-end;align-items:center;gap:0.7rem;padding:1rem 0 1.5rem;" id="worksActions">
         <span id="collectionActions" style="display:none;gap:0.7rem;align-items:center;flex-wrap:wrap;justify-content:flex-end;"></span>
+        <button class="btn" id="recentlyDeletedBtn" style="display:none;">Recently deleted</button>
         <button class="btn primary admin-only" id="addWorkBtn">+ Add Work</button>
       </div>
       <div class="works-grid" id="worksGrid"></div>
@@ -640,6 +664,31 @@
       <button class="btn" id="deleteCollectionBtn" style="display:none;color:var(--accent);border-color:var(--accent);">Delete</button>
       <button class="btn accent" id="saveCollectionBtn">Save Collection</button>
     </div>
+  </div>
+</div>
+
+<!-- DELETE WARNING — opened by confirmDelete() -->
+<div class="modal-overlay" id="dangerDialog">
+  <div class="danger-box" id="dangerBox" role="alertdialog" aria-modal="true" aria-labelledby="dangerTitle" aria-describedby="dangerMessage">
+    <div class="danger-bar"></div>
+    <div class="danger-body">
+      <svg viewBox="0 0 44 44" aria-hidden="true"><path d="M22 5 41 38H3Z" fill="#b3261e" stroke="#b3261e" stroke-width="4" stroke-linejoin="round"/><path d="M22 16v11" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/><circle cx="22" cy="33" r="2.4" fill="#ffffff"/></svg>
+      <div><h2 id="dangerTitle"></h2><p id="dangerMessage"></p></div>
+    </div>
+    <div class="danger-actions">
+      <button class="btn" id="dangerCancelBtn">Cancel</button>
+      <button class="btn danger" id="dangerConfirmBtn">Delete</button>
+    </div>
+  </div>
+</div>
+
+<!-- RECENTLY DELETED MODAL -->
+<div class="modal-overlay" id="deletedModal">
+  <div class="modal">
+    <h2>Recently Deleted</h2>
+    <p style="font-size:0.82rem;color:var(--mid);line-height:1.6;margin:-1rem 0 1rem;">Deleted works are kept here until you remove them for good. Restoring a work puts it back as it was, including its collections, exhibitions and visibility.</p>
+    <div id="deletedList" style="max-height:52vh;overflow-y:auto;border:1px solid var(--light);background:var(--white);border-radius:2px;"></div>
+    <div class="form-actions"><button class="btn accent" id="closeDeletedBtn">Close</button></div>
   </div>
 </div>
 
@@ -908,6 +957,9 @@ async function uploadToCloudinary(file, onProgress) {
 //  STATE
 // ══════════════════════════════════════════════════════════════
 
+// works holds live works only; deleted ones (deleted_at set) are kept apart in
+// deletedWorks so nothing else on the site has to check for them
+let deletedWorks=[];
 let works=[], collections=[], exhibitions=[], bio={text:'',statement:''};
 let activeFilter='all', activeTagFilter=null, activeMediumFilter=null;
 // Feature flag: set to true to re-enable the exhibition size-summary note
@@ -1069,6 +1121,8 @@ async function loadAll() {
       sb.get('collections', '?order=name.asc'),
       sb.get('exhibitions', '?order=start_date.desc.nullslast,year.desc.nullslast')
     ]);
+    deletedWorks = works.filter(w => w.deleted_at);
+    works = works.filter(w => !w.deleted_at);
     const bioRows = await sb.get('bio', '?limit=1');
     if (bioRows.length) {
       bio = bioRows[0];
@@ -1174,6 +1228,10 @@ function getAllYears() { const s=new Set(); visibleWorks().forEach(w=>{if(w.year
 function renderWorksGrid() {
   const grid=document.getElementById('worksGrid');
 
+  const deletedBtn = document.getElementById('recentlyDeletedBtn');
+  deletedBtn.style.display = isAdmin() && activeFilter === 'all' && deletedWorks.length ? '' : 'none';
+  deletedBtn.textContent = `Recently deleted (${deletedWorks.length})`;
+
   let ws = visibleWorks();
   if (activeFilter !== 'all') ws = ws.filter(w => (w.collection_ids || []).includes(activeFilter));
 
@@ -1269,7 +1327,7 @@ function copyShareLink(token) {
 async function deleteCollection(id) {
   const col = collections.find(c => c.id === id);
   if (!col) return;
-  if (!confirm(`Delete collection "${col.name}"? The works in it won't be deleted.`)) return;
+  if (!await confirmDelete({ title: `Delete the collection “${col.name}”?`, message: 'The works in it won’t be deleted, but the collection itself can’t be brought back.', confirmLabel: 'Delete collection', permanent: true })) return;
   try {
     await sb.safeDelete('collections', id);
     collections = collections.filter(c => c.id !== id);
@@ -1512,7 +1570,7 @@ function renderExhibitions() {
     const card=document.createElement('div');
     card.className='exhibition-card';
     const dateLabel=exhibitionDateLabel(ex);
-    const wCount=(ex.work_ids||[]).length;
+    const wCount=(ex.work_ids||[]).filter(wid=>works.some(w=>w.id===wid)).length;
     const badge=isAdmin()&&ex.visibility&&ex.visibility!=='published'
       ?`<span class="visibility-badge badge-${ex.visibility}" style="margin-left:0.5rem;vertical-align:middle;">${ex.visibility}</span>`:'';
     card.innerHTML=`<div><h3>${ex.name}${badge}</h3><p>${ex.place||''}${wCount?' · '+wCount+' work'+(wCount!==1?'s':''):''}</p></div><div class="exhibition-date">${dateLabel}</div>`;
@@ -1954,16 +2012,155 @@ document.addEventListener('keydown', e => {
 });
 document.getElementById('editWorkBtn').addEventListener('click',()=>{ document.getElementById('detailOverlay').classList.remove('open'); openWorkModal(editingWorkId); });
 document.getElementById('deleteWorkBtn').addEventListener('click', async()=>{
-  if(!confirm('Delete this work?')) return;
+  const id = editingWorkId;
+  const w = works.find(x => x.id === id);
+  if (!w) return;
+  const ok = await confirmDelete({
+    title: `Delete “${w.title}”?`,
+    message: 'It will be taken off the site and out of its collections and exhibitions. You can get it back from Recently deleted on the Works page.',
+    confirmLabel: 'Delete work'
+  });
+  if (!ok) return;
   try {
-    await sb.safeDelete('works',editingWorkId);
-    works=works.filter(w=>w.id!==editingWorkId);
+    const row = await setWorkDeleted(id, new Date().toISOString());
+    works = works.filter(x => x.id !== id);
+    deletedWorks.unshift({ ...w, ...row });
     document.getElementById('detailOverlay').classList.remove('open');
     renderAll();
     if (returnToExhibitionId) { const exId = returnToExhibitionId; returnToExhibitionId = null; openExhibitionDetail(exId); }
-    toast('Work deleted');
-  } catch(e){ toast('Delete failed: '+e.message,true); }
+    toast('Moved to Recently deleted');
+  } catch(e){ toast(deleteErrorText(e), true); }
 });
+
+// ══════════════════════════════════════════════════════════════
+//  DELETE WARNING
+//  Replaces the browser's plain confirm(). Resolves true only if the red button
+//  is clicked. Cancel has the focus, so a stray Enter or Space is harmless.
+// ══════════════════════════════════════════════════════════════
+
+let dangerResolve = null;
+let dangerReturnFocus = null;
+
+function confirmDelete({ title, message, confirmLabel = 'Delete', permanent = false }) {
+  closeDangerDialog(false);
+  document.getElementById('dangerTitle').textContent = title;
+  document.getElementById('dangerMessage').textContent = message;
+  document.getElementById('dangerConfirmBtn').textContent = confirmLabel;
+  document.getElementById('dangerBox').classList.toggle('permanent', permanent);
+  dangerReturnFocus = document.activeElement;
+  document.getElementById('dangerDialog').classList.add('open');
+  document.getElementById('dangerCancelBtn').focus();
+  return new Promise(resolve => { dangerResolve = resolve; });
+}
+
+function closeDangerDialog(result) {
+  document.getElementById('dangerDialog').classList.remove('open');
+  const resolve = dangerResolve;
+  dangerResolve = null;
+  if (!resolve) return;
+  if (dangerReturnFocus) dangerReturnFocus.focus();
+  resolve(result);
+}
+
+document.getElementById('dangerCancelBtn').addEventListener('click', () => closeDangerDialog(false));
+document.getElementById('dangerConfirmBtn').addEventListener('click', () => closeDangerDialog(true));
+document.getElementById('dangerDialog').addEventListener('click', e => { if (e.target.id === 'dangerDialog') closeDangerDialog(false); });
+// Capture phase, so Escape and arrows don't also reach the work detail behind
+window.addEventListener('keydown', e => {
+  if (!document.getElementById('dangerDialog').classList.contains('open')) return;
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.preventDefault(); closeDangerDialog(false); }
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const cancel = document.getElementById('dangerCancelBtn');
+    (document.activeElement === cancel ? document.getElementById('dangerConfirmBtn') : cancel).focus();
+  }
+}, true);
+
+// ══════════════════════════════════════════════════════════════
+//  RECENTLY DELETED — works only
+//  Deleting a work sets works.deleted_at; restoring clears it. The row is only
+//  erased by "Delete forever". Collection and exhibition links are left in place
+//  so a restored work goes back exactly where it was.
+// ══════════════════════════════════════════════════════════════
+
+async function setWorkDeleted(id, deletedAt) {
+  const updated = await sb.safePatch('works', id, { deleted_at: deletedAt });
+  if (!updated.length) throw new Error('nothing was changed — try signing in again');
+  return updated[0];
+}
+
+function deleteErrorText(e) {
+  return e.message.includes('deleted_at')
+    ? 'Not deleted — the database needs its deleted_at column first'
+    : 'Delete failed: ' + e.message;
+}
+
+// Same order as loadAll(): year, then date (newest first, blanks last), then title
+function sortWorks() {
+  const desc = (a, b) => a === b ? 0 : a == null ? 1 : b == null ? -1 : a < b ? 1 : -1;
+  works.sort((a, b) => desc(a.year ?? null, b.year ?? null) || desc(a.work_date ?? null, b.work_date ?? null) || a.title.localeCompare(b.title));
+}
+
+function renderDeletedList() {
+  const container = document.getElementById('deletedList');
+  container.innerHTML = '';
+  if (!deletedWorks.length) {
+    container.innerHTML = `<div style="padding:0.8rem;font-size:0.82rem;color:var(--mid);font-style:italic;">Nothing here.</div>`;
+    return;
+  }
+  [...deletedWorks].sort((a, b) => b.deleted_at.localeCompare(a.deleted_at)).forEach(w => {
+    const when = new Date(w.deleted_at).toLocaleDateString('en-IE', { day: 'numeric', month: 'long', year: 'numeric' });
+    const row = document.createElement('div');
+    row.className = 'deleted-row';
+    row.innerHTML = `
+      <img src="${keyImageFor(w) ? cloudinaryPrintUrl(keyImageFor(w)) : makePlaceholderSrc(w.id, 112, 84)}" alt="">
+      <div>
+        <div style="font-family:var(--serif);font-style:italic;font-size:0.92rem;">${escapeHtml(w.title)}</div>
+        <div style="font-size:0.72rem;color:var(--mid);">${escapeHtml([w.year, `deleted ${when}`].filter(Boolean).join(' · '))}</div>
+      </div>
+      <div class="deleted-actions"><button class="btn restore">Restore</button><button class="btn forever">Delete forever</button></div>`;
+    row.querySelector('.restore').addEventListener('click', () => restoreWork(w.id));
+    row.querySelector('.forever').addEventListener('click', () => deleteWorkForever(w.id));
+    container.appendChild(row);
+  });
+}
+
+async function restoreWork(id) {
+  const w = deletedWorks.find(x => x.id === id);
+  if (!w) return;
+  try {
+    const row = await setWorkDeleted(id, null);
+    deletedWorks = deletedWorks.filter(x => x.id !== id);
+    works.push({ ...w, ...row });
+    sortWorks();
+    renderAll();
+    renderDeletedList();
+    toast(`“${w.title}” restored`);
+  } catch(e) { toast('Restore failed: ' + e.message, true); }
+}
+
+async function deleteWorkForever(id) {
+  const w = deletedWorks.find(x => x.id === id);
+  if (!w) return;
+  const ok = await confirmDelete({
+    title: `Delete “${w.title}” forever?`,
+    message: 'Its details, description and private notes will be erased. This can’t be undone.',
+    confirmLabel: 'Delete forever',
+    permanent: true
+  });
+  if (!ok) return;
+  try {
+    await sb.safeDelete('works', id);
+    deletedWorks = deletedWorks.filter(x => x.id !== id);
+    renderAll();
+    renderDeletedList();
+    toast('Deleted forever');
+  } catch(e) { toast('Delete failed: ' + e.message, true); }
+}
+
+document.getElementById('recentlyDeletedBtn').addEventListener('click', () => { renderDeletedList(); document.getElementById('deletedModal').classList.add('open'); });
+document.getElementById('closeDeletedBtn').addEventListener('click', () => document.getElementById('deletedModal').classList.remove('open'));
 
 // ══════════════════════════════════════════════════════════════
 //  BOLD AND ITALIC — descriptions and private notes
@@ -2479,7 +2676,7 @@ document.getElementById('cCopyLinkBtn').addEventListener('click',()=>{
 document.getElementById('deleteCollectionBtn').addEventListener('click', async () => {
   const col = collections.find(c => c.id === editingCollectionId);
   if (!col) return;
-  if (!confirm(`Delete collection "${col.name}"? The works in it won't be deleted.`)) return;
+  if (!await confirmDelete({ title: `Delete the collection “${col.name}”?`, message: 'The works in it won’t be deleted, but the collection itself can’t be brought back.', confirmLabel: 'Delete collection', permanent: true })) return;
   try {
     await sb.safeDelete('collections', editingCollectionId);
     collections = collections.filter(c => c.id !== editingCollectionId);
@@ -2921,7 +3118,10 @@ document.getElementById('exCarNext').addEventListener('click',()=>document.getEl
 
 document.getElementById('exDetailEditBtn').addEventListener('click',()=>{ document.getElementById('exhibitionDetailOverlay').classList.remove('open'); openExhibitionModal(currentExhibitionId); });
 document.getElementById('exDetailDeleteBtn').addEventListener('click', async()=>{
-  if(!confirm('Delete this exhibition?')) return;
+  const ex = exhibitions.find(e => e.id === currentExhibitionId);
+  if (!ex) return;
+  const ok = await confirmDelete({ title: `Delete the exhibition “${ex.name}”?`, message: 'The works in it won’t be deleted, but the exhibition’s details, text and images can’t be brought back.', confirmLabel: 'Delete exhibition', permanent: true });
+  if (!ok) return;
   try { await sb.safeDelete('exhibitions',currentExhibitionId); exhibitions=exhibitions.filter(e=>e.id!==currentExhibitionId); document.getElementById('exhibitionDetailOverlay').classList.remove('open'); renderAll(); toast('Exhibition deleted'); }
   catch(e){ toast('Delete failed: '+e.message,true); }
 });
